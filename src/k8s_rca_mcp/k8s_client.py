@@ -161,20 +161,18 @@ class LiveKubernetesProvider(ClusterDataProvider):  # pragma: no cover - verifie
 
     def get_pod_logs(self, namespace: str, pod_name: str, previous: bool = True, tail_lines: int = 100) -> str:
         enforce_read_only_access("get", "pods/log")
-        try:
-            return self.core_v1.read_namespaced_pod_log(
-                name=pod_name,
-                namespace=namespace,
-                previous=previous,
-                tail_lines=tail_lines,
-            )
-        except Exception:
-            return self.core_v1.read_namespaced_pod_log(
-                name=pod_name,
-                namespace=namespace,
-                previous=False,
-                tail_lines=tail_lines,
-            )
+        attempts = (True, False) if previous else (False,)
+        for use_previous in attempts:
+            try:
+                return self.core_v1.read_namespaced_pod_log(
+                    name=pod_name,
+                    namespace=namespace,
+                    previous=use_previous,
+                    tail_lines=tail_lines,
+                )
+            except Exception:
+                continue
+        return ""
 
     def get_rollout_history(self, namespace: str) -> List[Dict[str, Any]]:
         enforce_read_only_access("list", "replicasets")
