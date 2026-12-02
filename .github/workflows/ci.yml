@@ -10,8 +10,8 @@ jobs:
   unit-and-eval-harness:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Install dependencies
@@ -25,7 +25,7 @@ jobs:
           PYTHONPATH: src:.
         run: python -m eval.run_eval > eval-scorecard.md && cat eval-scorecard.md
       - name: Upload evaluation scorecard
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: eval-scorecard
           path: eval-scorecard.md
@@ -33,14 +33,14 @@ jobs:
   kind-rbac-and-chaos-e2e:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Create free local kind cluster
-        uses: helm/kind-action@v1.10.0
+        uses: helm/kind-action@v1.15.2
       - name: Apply read-only RBAC and verify negative permissions
         run: |
           kubectl apply -f deploy/rbac/readonly-clusterrole.yaml
@@ -59,7 +59,13 @@ jobs:
           PYTHONPATH: src
         run: |
           kubectl apply -f chaos/manifests/sample-failures.yaml
-          sleep 20
+          for i in $(seq 1 30); do
+            if kubectl get pods -n chaos-e2e -o jsonpath='{.items[*].status.containerStatuses[*].state.waiting.reason}' | grep -Eq 'ImagePullBackOff|ErrImagePull|CreateContainerConfigError'; then
+              break
+            fi
+            sleep 2
+          done
+          kubectl get pods,events -n chaos-e2e
           python - <<'EOF'
           import json
           from k8s_rca_mcp.analyzer import diagnose_namespace
@@ -74,11 +80,11 @@ jobs:
   container-and-trivy-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build hardened non-root Docker image
         run: docker build -t k8s-rca-mcp:ci .
       - name: Trivy container vulnerability scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: k8s-rca-mcp:ci
           format: table
