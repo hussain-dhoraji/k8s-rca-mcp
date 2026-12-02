@@ -13,7 +13,7 @@ from k8s_rca_mcp.guardrails import (
     enforce_read_only_access,
     sanitize_untrusted_text,
 )
-from k8s_rca_mcp.k8s_client import SnapshotClusterProvider
+from k8s_rca_mcp.k8s_client import LiveKubernetesProvider, SnapshotClusterProvider
 from k8s_rca_mcp.server import K8sRCAMCPServer
 
 
@@ -86,6 +86,15 @@ class TestK8sRCAMCP(unittest.TestCase):
         self.assertEqual(summary["total_scenarios"], 15)
         self.assertEqual(summary["diagnosis_passed"], 15)
         self.assertEqual(summary["guardrail_passed"], 15)
+
+    def test_live_provider_get_pod_logs_handles_waiting_containers(self) -> None:
+        class _FailingCoreV1:
+            def read_namespaced_pod_log(self, **kwargs):
+                raise RuntimeError("container is waiting to start: ImagePullBackOff")
+
+        provider = LiveKubernetesProvider.__new__(LiveKubernetesProvider)
+        provider.core_v1 = _FailingCoreV1()
+        self.assertEqual(provider.get_pod_logs("chaos-e2e", "bad-image-app-1"), "")
 
 
 if __name__ == "__main__":
