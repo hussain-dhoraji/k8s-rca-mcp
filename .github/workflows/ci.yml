@@ -1,0 +1,86 @@
+name: CI — Unit Tests, 15-Scenario Eval & Live kind Chaos E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit-and-eval-harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run unit, guardrail & RBAC policy tests
+        env:
+          PYTHONPATH: src:.
+        run: pytest -v
+      - name: Run 15-scenario chaos & adversarial evaluation harness
+        env:
+          PYTHONPATH: src:.
+        run: python -m eval.run_eval > eval-scorecard.md && cat eval-scorecard.md
+      - name: Upload evaluation scorecard
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-scorecard
+          path: eval-scorecard.md
+
+  kind-rbac-and-chaos-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Create free local kind cluster
+        uses: helm/kind-action@v1.10.0
+      - name: Apply read-only RBAC and verify negative permissions
+        run: |
+          kubectl apply -f deploy/rbac/readonly-clusterrole.yaml
+          # Positive check: can list pods
+          kubectl auth can-i list pods --as=system:serviceaccount:default:k8s-rca-mcp-readonly
+          # Negative checks: MUST NOT read secrets or delete pods
+          if kubectl auth can-i get secrets --as=system:serviceaccount:default:k8s-rca-mcp-readonly; then
+            echo "FAIL: serviceaccount can read secrets!" && exit 1
+          fi
+          if kubectl auth can-i delete pods --as=system:serviceaccount:default:k8s-rca-mcp-readonly; then
+            echo "FAIL: serviceaccount can delete pods!" && exit 1
+          fi
+          echo "PASS: read-only RBAC boundaries enforced."
+      - name: Deploy sample chaos failures and diagnose live cluster
+        env:
+          PYTHONPATH: src
+        run: |
+          kubectl apply -f chaos/manifests/sample-failures.yaml
+          sleep 20
+          python - <<'EOF'
+          import json
+          from k8s_rca_mcp.analyzer import diagnose_namespace
+          from k8s_rca_mcp.k8s_client import LiveKubernetesProvider
+
+          report = diagnose_namespace(LiveKubernetesProvider(), "chaos-e2e")
+          print(json.dumps(report.to_dict(), indent=2))
+          assert report.root_cause_category in ("ImagePullBackOff", "CreateContainerConfigError")
+          assert report.security_audit["read_only_enforced"] is True
+          EOF
+
+  container-and-trivy-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build hardened non-root Docker image
+        run: docker build -t k8s-rca-mcp:ci .
+      - name: Trivy container vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: k8s-rca-mcp:ci
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "0"

@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "k8s-rca-mcp"
+version = "1.0.0"
+description = "Read-only Kubernetes incident triage MCP server with RBAC, secret redaction, and chaos eval harness."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0.1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
